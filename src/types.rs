@@ -123,6 +123,12 @@ pub(crate) struct SQSQueueConfig {
     /// queue's current value alone.
     #[serde(default, rename = "visibilityTimeout")]
     pub visibility_timeout: Option<u32>,
+    /// Seconds a receive waits for a message to arrive when the consumer doesn't pass its own
+    /// wait, from 0 to 20. Above 0, every receive is a long poll, which checks all of SQS's
+    /// servers instead of a sample, so it doesn't come back empty while messages are waiting.
+    /// When it's unset, pinnothera leaves the queue's current value alone.
+    #[serde(default, rename = "receiveMessageWaitTimeSeconds")]
+    pub receive_message_wait_time_seconds: Option<u32>,
 }
 
 // </editor-fold desc="// SQSQueueConfig struct ...">
@@ -274,5 +280,29 @@ mod tests {
     #[test]
     fn rejects_a_negative_visibility_timeout() {
         assert!(PinnConfig::from_yaml("jobs:\n  topics: []\n  visibilityTimeout: -1\n").is_err());
+    }
+
+    #[test]
+    fn reads_a_queue_receive_message_wait_time() {
+        let config = PinnConfig::from_yaml(
+            "jobs:\n  topics:\n    - job-requested\n  receiveMessageWaitTimeSeconds: 20\n",
+        )
+        .unwrap();
+
+        assert_eq!(config["jobs"].receive_message_wait_time_seconds, Some(20));
+        assert_eq!(config["jobs"].visibility_timeout, None);
+    }
+
+    #[test]
+    fn leaves_the_receive_message_wait_time_unset_when_omitted() {
+        let config = PinnConfig::from_json(r#"{"jobs": {"topics": [], "visibilityTimeout": 600}}"#).unwrap();
+
+        assert_eq!(config["jobs"].receive_message_wait_time_seconds, None);
+        assert_eq!(config["jobs"].visibility_timeout, Some(600));
+    }
+
+    #[test]
+    fn rejects_a_negative_receive_message_wait_time() {
+        assert!(PinnConfig::from_yaml("jobs:\n  topics: []\n  receiveMessageWaitTimeSeconds: -1\n").is_err());
     }
 }

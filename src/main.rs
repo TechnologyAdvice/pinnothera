@@ -104,6 +104,9 @@ async fn create_topic<T: AsRef<str>>(topic: T) -> Result<SNSTopicARN, Terminator
 /// The longest visibility timeout SQS accepts, 12 hours in seconds.
 const MAX_VISIBILITY_TIMEOUT: u32 = 43_200;
 
+/// The longest receive wait SQS accepts, in seconds.
+const MAX_RECEIVE_MESSAGE_WAIT_TIME_SECONDS: u32 = 20;
+
 async fn create_queue<T: AsRef<str>>(queue: T) -> Result<(SQSQueueURL, SQSQueueARN), Terminator> {
     let queue_name = queue.as_ref();
     println!("Ensuring existence of queue: \"{}\"", queue_name);
@@ -215,14 +218,16 @@ async fn create_queue<T: AsRef<str>>(queue: T) -> Result<(SQSQueueURL, SQSQueueA
     get_queue_arn_from_url(queue, queue_url).await
 }
 
-async fn set_visibility_timeout<T: AsRef<str>>(
+async fn set_queue_attribute_seconds<T: AsRef<str>>(
     queue_url: T,
+    attribute: QueueAttributeName,
+    description: &str,
     seconds: u32,
 ) -> Result<(), Terminator> {
     let queue_url = queue_url.as_ref();
     println!(
-        "Setting the visibility timeout of queue \"{}\" to {} seconds...",
-        queue_url, seconds
+        "Setting the {} of queue \"{}\" to {} seconds...",
+        description, queue_url, seconds
     );
 
     match SQS_CLIENT
@@ -231,13 +236,13 @@ async fn set_visibility_timeout<T: AsRef<str>>(
         .borrow()
         .set_queue_attributes()
         .queue_url(queue_url)
-        .attributes(QueueAttributeName::VisibilityTimeout, seconds.to_string())
+        .attributes(attribute, seconds.to_string())
         .send()
         .await
     {
         Ok(_) => Ok(()),
         Err(error) => {
-            log_err!("Could not set the visibility timeout of queue \"{}\" due to error:\n----- Set Queue Attributes Error -----\n{:#?}\n----- Set Queue Attributes Error -----\n", queue_url, &error);
+            log_err!("Could not set the {} of queue \"{}\" due to error:\n----- Set Queue Attributes Error -----\n{:#?}\n----- Set Queue Attributes Error -----\n", description, queue_url, &error);
             Err(error.into())
         }
     }
@@ -407,12 +412,28 @@ async fn apply_queue_configuration<T: AsRef<str>>(
             }
         };
 
-        if let Some(seconds) = config.visibility_timeout {
-            if seconds > MAX_VISIBILITY_TIMEOUT {
-                log_err!("The visibility timeout for queue \"{}\" is {} seconds, but SQS allows at most {}", queue_name, seconds, MAX_VISIBILITY_TIMEOUT);
+        let timing_attributes = [
+            (
+                QueueAttributeName::VisibilityTimeout,
+                "visibility timeout",
+                config.visibility_timeout,
+                MAX_VISIBILITY_TIMEOUT,
+            ),
+            (
+                QueueAttributeName::ReceiveMessageWaitTimeSeconds,
+                "receive message wait time",
+                config.receive_message_wait_time_seconds,
+                MAX_RECEIVE_MESSAGE_WAIT_TIME_SECONDS,
+            ),
+        ];
+
+        for (attribute, description, seconds, max_seconds) in timing_attributes {
+            let Some(seconds) = seconds else { continue };
+            if seconds > max_seconds {
+                log_err!("The {} for queue \"{}\" is {} seconds, but SQS allows at most {}", description, queue_name, seconds, max_seconds);
                 return Err(1);
             }
-            if set_visibility_timeout(&queue_url, seconds).await.is_err() {
+            if set_queue_attribute_seconds(&queue_url, attribute, description, seconds).await.is_err() {
                 log_err!("Queue configuration failed for queue \"{}\" (see error above)", queue_name);
                 return Err(1);
             }
