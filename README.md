@@ -20,7 +20,14 @@ The configuration maps each queue name to the topics it subscribes to, plus an o
 consumer runs, or SQS hands a message that's still being worked to a second consumer.
 pinnothera sets it on every run, and leaves the queue's current value alone when the key
 is absent, so removing the key doesn't put the queue back to the SQS default of 30
-seconds. The special `unsubscribed` entry only creates its topics.
+seconds.
+
+An optional `receiveMessageWaitTimeSeconds` (0 to 20) sets how long a receive waits for a
+message when the consumer doesn't pass its own wait. Above 0, every such receive is a long
+poll, which checks all of SQS's servers instead of a sample, so it doesn't come back empty
+while messages are waiting. A consumer that sleeps after an empty receive needs this, or it
+sleeps with work in the queue. It's set and left alone the same way as `visibilityTimeout`.
+The special `unsubscribed` entry only creates its topics.
 [pinnothera-config.yaml](k8s/pinnothera-config.yaml) shows the full shape in YAML and JSON.
 
 ### In A Kubernetes Cluster
