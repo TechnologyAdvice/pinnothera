@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 // Third Party Imports
+use aws_sdk_sqs::model::QueueAttributeName;
 use easy_error::{bail, Terminator};
 use k8s_openapi::api::core::v1::ConfigMap;
 use kube::{api::Api as K8sAPI, Client as K8sClient};
@@ -123,6 +124,56 @@ pub(crate) struct SQSQueueConfig {
     /// queue's current value alone.
     #[serde(default, rename = "visibilityTimeout")]
     pub visibility_timeout: Option<u32>,
+    /// Seconds a receive waits for a message to arrive when the consumer doesn't pass its own
+    /// wait, from 0 to 20. Above 0, every receive is a long poll, which checks all of SQS's
+    /// servers instead of a sample, so it rarely comes back empty while messages are waiting.
+    /// When it's unset, pinnothera leaves the queue's current value alone.
+    #[serde(default, rename = "receiveMessageWaitTimeSeconds")]
+    pub receive_message_wait_time_seconds: Option<u32>,
+}
+
+/// The longest visibility timeout SQS accepts, 12 hours in seconds.
+pub(crate) const MAX_VISIBILITY_TIMEOUT: u32 = 43_200;
+
+/// The longest receive wait SQS accepts, in seconds.
+pub(crate) const MAX_RECEIVE_MESSAGE_WAIT_TIME_SECONDS: u32 = 20;
+
+/// A queue attribute measured in seconds: its SQS name, how logs describe it, and its value.
+pub(crate) type TimingAttribute = (QueueAttributeName, &'static str, u32);
+
+/// The description, value, and limit of a timing attribute that's over SQS's limit.
+pub(crate) type TimingAttributeOverLimit = (&'static str, u32, u32);
+
+impl SQSQueueConfig {
+    /// The timing attributes this config sets. Every one is checked against SQS's limit first,
+    /// so a config with any value over its limit sets none of them.
+    pub(crate) fn timing_attributes(&self) -> Result<Vec<TimingAttribute>, TimingAttributeOverLimit> {
+        let configured = [
+            (
+                QueueAttributeName::VisibilityTimeout,
+                "visibility timeout",
+                self.visibility_timeout,
+                MAX_VISIBILITY_TIMEOUT,
+            ),
+            (
+                QueueAttributeName::ReceiveMessageWaitTimeSeconds,
+                "receive message wait time",
+                self.receive_message_wait_time_seconds,
+                MAX_RECEIVE_MESSAGE_WAIT_TIME_SECONDS,
+            ),
+        ];
+
+        let mut attributes = Vec::new();
+        for (attribute, description, seconds, max_seconds) in configured {
+            let Some(seconds) = seconds else { continue };
+            if seconds > max_seconds {
+                return Err((description, seconds, max_seconds));
+            }
+            attributes.push((attribute, description, seconds));
+        }
+
+        Ok(attributes)
+    }
 }
 
 // </editor-fold desc="// SQSQueueConfig struct ...">
@@ -251,7 +302,7 @@ impl PinnConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::PinnConfig;
+    use super::{PinnConfig, QueueAttributeName, SQSQueueConfig, TimingAttribute, TimingAttributeOverLimit};
 
     #[test]
     fn reads_a_queue_visibility_timeout() {
@@ -274,5 +325,69 @@ mod tests {
     #[test]
     fn rejects_a_negative_visibility_timeout() {
         assert!(PinnConfig::from_yaml("jobs:\n  topics: []\n  visibilityTimeout: -1\n").is_err());
+    }
+
+    #[test]
+    fn reads_a_queue_receive_message_wait_time() {
+        let config = PinnConfig::from_yaml(
+            "jobs:\n  topics:\n    - job-requested\n  receiveMessageWaitTimeSeconds: 20\n",
+        )
+        .unwrap();
+
+        assert_eq!(config["jobs"].receive_message_wait_time_seconds, Some(20));
+        assert_eq!(config["jobs"].visibility_timeout, None);
+    }
+
+    #[test]
+    fn leaves_the_receive_message_wait_time_unset_when_omitted() {
+        let config = PinnConfig::from_json(r#"{"jobs": {"topics": [], "visibilityTimeout": 600}}"#).unwrap();
+
+        assert_eq!(config["jobs"].receive_message_wait_time_seconds, None);
+        assert_eq!(config["jobs"].visibility_timeout, Some(600));
+    }
+
+    #[test]
+    fn rejects_a_negative_receive_message_wait_time() {
+        assert!(PinnConfig::from_yaml("jobs:\n  topics: []\n  receiveMessageWaitTimeSeconds: -1\n").is_err());
+    }
+
+    fn timing(visibility_timeout: Option<u32>, receive_wait: Option<u32>) -> Result<Vec<TimingAttribute>, TimingAttributeOverLimit> {
+        let config = SQSQueueConfig {
+            topics: vec![],
+            visibility_timeout,
+            receive_message_wait_time_seconds: receive_wait,
+        };
+        config.timing_attributes()
+    }
+
+    fn visibility(seconds: u32) -> TimingAttribute {
+        (QueueAttributeName::VisibilityTimeout, "visibility timeout", seconds)
+    }
+
+    fn receive_wait(seconds: u32) -> TimingAttribute {
+        (QueueAttributeName::ReceiveMessageWaitTimeSeconds, "receive message wait time", seconds)
+    }
+
+    #[test]
+    fn accepts_every_timing_value_up_to_the_sqs_limit() {
+        assert_eq!(timing(Some(0), Some(0)), Ok(vec![visibility(0), receive_wait(0)]));
+        assert_eq!(timing(Some(43_200), Some(20)), Ok(vec![visibility(43_200), receive_wait(20)]));
+    }
+
+    #[test]
+    fn rejects_a_timing_value_over_the_sqs_limit() {
+        assert_eq!(timing(None, Some(21)), Err(("receive message wait time", 21, 20)));
+        assert_eq!(timing(Some(43_201), None), Err(("visibility timeout", 43_201, 43_200)));
+    }
+
+    #[test]
+    fn sets_nothing_when_any_timing_value_is_over_its_limit() {
+        assert_eq!(timing(Some(600), Some(21)), Err(("receive message wait time", 21, 20)));
+    }
+
+    #[test]
+    fn sets_only_the_timing_attributes_the_config_gives() {
+        assert_eq!(timing(None, None), Ok(vec![]));
+        assert_eq!(timing(None, Some(20)), Ok(vec![receive_wait(20)]));
     }
 }
