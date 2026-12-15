@@ -302,7 +302,7 @@ impl PinnConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{PinnConfig, SQSQueueConfig};
+    use super::{PinnConfig, QueueAttributeName, SQSQueueConfig, TimingAttribute, TimingAttributeOverLimit};
 
     #[test]
     fn reads_a_queue_visibility_timeout() {
@@ -351,21 +351,27 @@ mod tests {
         assert!(PinnConfig::from_yaml("jobs:\n  topics: []\n  receiveMessageWaitTimeSeconds: -1\n").is_err());
     }
 
-    fn timing(visibility_timeout: Option<u32>, receive_wait: Option<u32>) -> Result<Vec<(&'static str, u32)>, (&'static str, u32, u32)> {
+    fn timing(visibility_timeout: Option<u32>, receive_wait: Option<u32>) -> Result<Vec<TimingAttribute>, TimingAttributeOverLimit> {
         let config = SQSQueueConfig {
             topics: vec![],
             visibility_timeout,
             receive_message_wait_time_seconds: receive_wait,
         };
-        config
-            .timing_attributes()
-            .map(|attributes| attributes.into_iter().map(|(_, description, seconds)| (description, seconds)).collect())
+        config.timing_attributes()
+    }
+
+    fn visibility(seconds: u32) -> TimingAttribute {
+        (QueueAttributeName::VisibilityTimeout, "visibility timeout", seconds)
+    }
+
+    fn receive_wait(seconds: u32) -> TimingAttribute {
+        (QueueAttributeName::ReceiveMessageWaitTimeSeconds, "receive message wait time", seconds)
     }
 
     #[test]
     fn accepts_every_timing_value_up_to_the_sqs_limit() {
-        assert_eq!(timing(Some(0), Some(0)), Ok(vec![("visibility timeout", 0), ("receive message wait time", 0)]));
-        assert_eq!(timing(Some(43_200), Some(20)), Ok(vec![("visibility timeout", 43_200), ("receive message wait time", 20)]));
+        assert_eq!(timing(Some(0), Some(0)), Ok(vec![visibility(0), receive_wait(0)]));
+        assert_eq!(timing(Some(43_200), Some(20)), Ok(vec![visibility(43_200), receive_wait(20)]));
     }
 
     #[test]
@@ -382,6 +388,6 @@ mod tests {
     #[test]
     fn sets_only_the_timing_attributes_the_config_gives() {
         assert_eq!(timing(None, None), Ok(vec![]));
-        assert_eq!(timing(None, Some(20)), Ok(vec![("receive message wait time", 20)]));
+        assert_eq!(timing(None, Some(20)), Ok(vec![receive_wait(20)]));
     }
 }
