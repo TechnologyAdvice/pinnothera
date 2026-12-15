@@ -24,10 +24,11 @@ seconds.
 
 An optional `receiveMessageWaitTimeSeconds` (0 to 20) sets how long a receive waits for a
 message when the consumer doesn't pass its own wait. Above 0, every such receive is a long
-poll, which checks all of SQS's servers instead of a sample, so it doesn't come back empty
+poll, which checks all of SQS's servers instead of a sample, so it rarely comes back empty
 while messages are waiting. A consumer that sleeps after an empty receive needs this, or it
 sleeps with work in the queue. It's set and left alone the same way as `visibilityTimeout`.
-The special `unsubscribed` entry only creates its topics.
+A value over either limit fails the run before either attribute is set. The special
+`unsubscribed` entry only creates its topics.
 [pinnothera-config.yaml](k8s/pinnothera-config.yaml) shows the full shape in YAML and JSON.
 
 ### In A Kubernetes Cluster
