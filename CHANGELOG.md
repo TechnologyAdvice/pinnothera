@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/TechnologyAdvice/pinnothera/compare/v0.7.0...v0.8.0) (2026-12-15)
+
+
+### Features
+
+* Set a queue's receive message wait time from its config ([#26](https://github.com/TechnologyAdvice/pinnothera/issues/26)) ([8b971d4](https://github.com/TechnologyAdvice/pinnothera/commit/8b971d494598e82ab6c8e4a1b45328e24b85629a))
+
 ## [0.7.0](https://github.com/TechnologyAdvice/pinnothera/compare/v0.6.1...v0.7.0) (2026-11-24)
 
 
